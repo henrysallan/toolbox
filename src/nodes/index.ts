@@ -231,6 +231,7 @@ import { transformNode } from "./effect/transform";
 import { gizmoNode } from "./effect/gizmo";
 import { boundingBoxNode } from "./effect/bounding-box";
 import { mathNode } from "./effect/math";
+import { mappingNode } from "./effect/mapping";
 import { rerouteNode } from "./effect/reroute";
 import { frameZoneNode } from "./effect/frame-zone";
 import { expressionNode } from "./effect/expression";
@@ -400,6 +401,7 @@ export function registerAllNodes() {
   // Back-compat alias — projects saved before the rename reference the
   // old type string; serving the same def under both keeps them loading.
   registerNode({ ...uvCoordsNode, type: "uv-coords", hidden: true });
+  registerNode(mappingNode);
   registerNode(textNode);
   registerNode(cursorNode);
   registerNode(cursorTrailPointsNode);

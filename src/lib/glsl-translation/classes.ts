@@ -75,6 +75,7 @@ export const TRANSLATION_CLASSES: Record<string, TranslationEntry> = {
   noise: { class: "pure", doc: "noise", note: "Port ONLY the branch `type` selects from NOISE_FS (11 algorithms); fBm/contrast/colorA-B wrap it. Looping uses loopEvolutionOffset — a circle in noise space, not a linear time." },
   lyapunov: { class: "pure", note: "Per-pixel iteration inside the shader; port LYAPUNOV_FS as is." },
   "texture-coordinate": { class: "pure", note: "Emits uv as RG; downstream consumers read it as a per-pixel warp." },
+  mapping: { class: "pure", note: "Affine remap of a uv field (v_uv when unwired): port MAPPING_FS's point/texture/vector branch as a vec2 helper and feed its result to the consumer's uv." },
   "shape-cells": { class: "pure", time: true, note: "Grid of parametric shapes per cell — port SHAPE_CELLS_FS; the cell hash is the seed." },
   "image-source": { class: "opaque", note: "A texture. Wire it into u_a..u_d." },
   paint: { class: "opaque", note: "User-painted texture. Wire it in." },

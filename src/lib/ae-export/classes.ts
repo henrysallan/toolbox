@@ -749,6 +749,7 @@ export const AE_EXPORT_CLASSES: Record<string, AeExportEntry> = {
   lyapunov: shader(),
   "shape-cells": shader(),
   "texture-coordinate": shader("UV field — only meaningful inside a fused region."),
+  mapping: shader("UV field — only meaningful inside a fused region."),
   voronoi: bake("Cell geometry is computed on the CPU; a Worley-noise shader is a stand-in, not a port — bakes."),
   "color-ramp": shader("A ramp() LUT in the bundle (static stops); animated stops → bake. ≤2 sRGB stops could be Tint (M4)."),
   "rgb-curves": shader("Curves are CUSTOM_VALUE in AE (unscriptable) — curve() LUTs in the bundle."),
