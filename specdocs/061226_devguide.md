@@ -597,6 +597,11 @@ src/
     graph.ts              NodeDataPayload (what lives in each xyflow node's data).
     graph-ops.ts          ALL structural graph mutations (pure functions). New
                           structural logic goes here, not in EffectsApp.
+    linked-instances.ts   ⌥D linked instances (111526_linked-instances.md):
+                          syncLinkedInstances (run by EffectsApp's setNodes
+                          wrapper on EVERY node write), duplicateLinked,
+                          makeUnique, remintLinks (plain copies), clipboard
+                          strip. Guard: scripts/check-linked-instances.mts.
     presets.ts            Built-in add-menu presets: canned node-group fragments,
                           authored in code, inserted via cloneSubgraph.
     node-presets.ts       USER node presets — right-click a node → "Save as
@@ -1361,6 +1366,46 @@ To add a node:
   constant — not the stored `sockets` param — as the source of truth, which
   back-fills sockets added after a project was saved with **no migration
   and no schema bump** (handle ids are name-based, so appending is safe).
+
+## Linked instances (⌥D)
+
+Spec: [111526_linked-instances.md](111526_linked-instances.md). ⌥D
+duplicates the selection as linked instances (Shift+D stays the plain
+duplicate); nodes sharing `data.linkId` edit together, and the header shows
+a link chip with the project-wide count (click → Make unique / Select all
+instances; the param panel repeats it as a "Linked · N instances" line).
+
+- **Sync-on-write, not shared storage.** Every member keeps its own full
+  copy of the shared fields (`params`, `animation`, `exposedParams`,
+  `controlParams`, `paramOverrides`, `linkedParams`), so the engine, saves,
+  exporters and the live viewer see ordinary nodes. EffectsApp's `setNodes`
+  is a WRAPPER around useNodesState's setter (`setNodesRaw`) that runs
+  `syncLinkedInstances(prev, next)` in the updater: a per-key diff of each
+  established member against `prev` becomes a patch applied to every member;
+  newcomers (paste, ⌥D, undo-restore) adopt an established member's state.
+  So any write path — panel, gizmo, overlay, timeline, header dropdown, MCP
+  / AI edit, undo — propagates for free. **Never call `setNodesRaw` for a
+  data change**; xyflow's `onNodesChange` (position / selection / remove)
+  carries nothing shared and bypasses the wrapper on purpose.
+- Receivers re-resolve sockets like the param-panel path (no
+  connectedTypes; CONNECTED_TYPE_RETYPE_NODES keep theirs). Handles a
+  receiver loses are pruned from edges by an effect right after.
+- Per instance: wires (so a wire into one member's exposed socket is that
+  member's override — plain wire > keyframe > stored), name, bypass, clips,
+  active, tint/frame/size. Exposure is shared, so instances stay one shape.
+- Copy paths: paste KEEPS links (how an instance moves to another layer;
+  copy strips links with < 2 members); Shift+D, context Duplicate, Alt-drag
+  (the dragged node), composition duplicate, library-preset inserts and the
+  AI `duplicate_node` op call `remintLinks` (links among the copies survive
+  under fresh ids, never joining the originals). A NEW copy path must pick
+  one of the two.
+- Not linkable (plain-copied with a toast): groups, layers, zones, sim
+  halves / anything with `zone_id`, boundaries, terminals, Render Queue,
+  frames, reroutes, Paint — `isLinkableNode`.
+- Exported apps / live links: `buildExportManifest` lists a link's controls
+  once and emits `linkGroups`; LiveViewer's `onParamChange` fans each write
+  out to the group under one coalesce key (one undo step); AE knobs alias
+  the siblings onto the same knob.
 
 ## Persistence & sharing
 

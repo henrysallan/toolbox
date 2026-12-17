@@ -116,6 +116,16 @@ export type NodeDataPayload = {
   // restores membership for free). Never set on frame nodes themselves
   // (no nested frames). Same spec as `tint`.
   frameId?: string;
+  // Linked instances (⌥D — specdocs/111526_linked-instances.md): nodes
+  // sharing a linkId are instances of one node. Each keeps its own full copy
+  // of params / animation / exposure; state/linked-instances.ts keeps them in
+  // agreement on every setNodes. Persisted, additive (no schema bump),
+  // engine-blind. A linkId no other node carries is just an ordinary node.
+  linkId?: string;
+  // Display-only (scopedNodes, never serialized): the link's member count
+  // across the whole project, and how many sit in the graph being viewed.
+  linkCount?: number;
+  linkHere?: number;
   [key: string]: unknown;
 };
 

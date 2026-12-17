@@ -232,6 +232,17 @@ import {
   unparentChildrenOf,
 } from "@/state/layer-parenting";
 import {
+  duplicateLinked,
+  linkCounts,
+  linkIdOf,
+  linksForClipboard,
+  makeUnique,
+  pruneLostHandleEdges,
+  remintLinks,
+  stampLinks,
+  syncLinkedInstances,
+} from "@/state/linked-instances";
+import {
   GROUP_INPUT_TYPE,
   GROUP_OUTPUT_TYPE,
   GROUP_TYPE,
@@ -1121,12 +1132,46 @@ function EffectsShell({
     if (gen !== projectLoadGenRef.current) return;
     setProjectLoad((prev) => (prev ? { ...prev, fading: true } : prev));
   }, []);
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<NodeDataPayload>>(
-    rehydrate?.nodes ?? INITIAL_NODES
-  );
+  const [nodes, setNodesRaw, onNodesChange] = useNodesState<
+    Node<NodeDataPayload>
+  >(rehydrate?.nodes ?? INITIAL_NODES);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
     rehydrate?.edges ?? INITIAL_EDGES
   );
+  // Linked instances (⌥D — specdocs/111526_linked-instances.md): EVERY node
+  // write goes through this wrapper, which brings link groups back into
+  // agreement in the same update — so the param panel, gizmos, overlays,
+  // timeline edits, header controls, MCP/AI edits and undo all propagate
+  // without knowing about links. (onNodesChange carries only xyflow's
+  // position / selection / dimension / remove changes — nothing shared.)
+  // Wires on sockets a receiving instance lost are collected here and
+  // dropped by the effect below; StrictMode's double-run of the updater
+  // just re-sets the same keys.
+  const linkLostHandlesRef = useRef(
+    new Map<string, { nodeId: string; handle: string }>()
+  );
+  const setNodes = useCallback<typeof setNodesRaw>(
+    (action) => {
+      setNodesRaw((prev) => {
+        const next = typeof action === "function" ? action(prev) : action;
+        const res = syncLinkedInstances(prev, next, {
+          keepSockets: (t) => CONNECTED_TYPE_RETYPE_NODES.has(t),
+        });
+        for (const h of res.lostHandles) {
+          linkLostHandlesRef.current.set(`${h.nodeId}|${h.handle}`, h);
+        }
+        return res.nodes;
+      });
+    },
+    [setNodesRaw]
+  );
+  useEffect(() => {
+    const lost = linkLostHandlesRef.current;
+    if (lost.size === 0) return;
+    const list = [...lost.values()];
+    lost.clear();
+    setEdges((prev) => pruneLostHandleEdges(prev, list));
+  }, [nodes, setEdges]);
   const [selectedId, setSelectedId] = useState<string | null>(
     rehydrate?.selectedId ?? null
   );
@@ -5285,12 +5330,15 @@ function EffectsShell({
         // off-cursor by (shell − interior) — see fragmentTopLeft.
         const { x: minX, y: minY } = fragmentTopLeft(frag.nodes);
         const offset = { x: anchor.x - minX, y: anchor.y - minY };
-        const { nodes: newNodes, edges: newEdges } = cloneSubgraph(
+        const { nodes: cloned, edges: newEdges } = cloneSubgraph(
           frag.nodes,
           frag.edges,
           offset,
           { parentId: targetScope }
         );
+        // Each insert of a saved preset is its own copy: links inside the
+        // preset survive among this insert's nodes, never across inserts.
+        const newNodes = remintLinks(cloned);
         const active = activeCompositionIdRef.current;
         const tagActive = (
           n: Node<NodeDataPayload>
@@ -6544,9 +6592,14 @@ function EffectsShell({
     const internalEdges = edgesRef.current.filter(
       (e) => ids.has(e.source) && ids.has(e.target)
     );
-    const fragNodes = nodesRef.current
-      .filter((n) => ids.has(n.id))
-      .map((n) => ({ ...n, selected: false }));
+    // Copy keeps links (paste is how an instance moves into another layer),
+    // minus ones with < 2 members, whose stale ids would re-link on paste.
+    const fragNodes = linksForClipboard(
+      nodesRef.current
+        .filter((n) => ids.has(n.id))
+        .map((n) => ({ ...n, selected: false })),
+      nodesRef.current
+    );
     clipboardRef.current = { nodes: fragNodes, edges: internalEdges };
     // Also publish a portable text envelope to the OS clipboard so the group /
     // recipe can be pasted into another tab or instance of Toolbox. Best-effort
@@ -6669,11 +6722,14 @@ function EffectsShell({
       nodesRef.current,
       selected.map((n) => n.id)
     );
-    const { nodes: newNodes, edges: newEdges, idMap } = cloneSubgraph(
+    const { nodes: cloned, edges: newEdges, idMap } = cloneSubgraph(
       nodesRef.current.filter((n) => ids.has(n.id)),
       edgesRef.current,
       { x: 32, y: 32 }
     );
+    // A plain duplicate never joins the originals' links (⌥D does that);
+    // links among the duplicated nodes carry over to the copies.
+    const newNodes = remintLinks(cloned);
     // A duplicated layer keeps an outside parent (§7). Layers only: other
     // nodes' `in:transform` wires from outside the selection still drop,
     // as before. The full idMap decides "outside", so a parent duplicated
@@ -6690,6 +6746,96 @@ function EffectsShell({
     ]);
     setEdges((prev) => [...prev, ...newEdges, ...parentEdges]);
   }, [pushGraph, getGraphSnapshot, setNodes, setEdges]);
+
+  // ⌥D: duplicate the selection as LINKED instances
+  // (specdocs/111526_linked-instances.md) — Shift+D's mechanics (internal
+  // wires kept, none from outside, NodeEditor starts the G-move), but each
+  // linkable node links to its copy. Groups / layers / zones / Paint copy
+  // plainly and say so.
+  const handleDuplicateLinkedSelection = useCallback((nodeIds?: string[]) => {
+    const ids =
+      nodeIds ?? nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+    if (ids.length === 0) return;
+    pushGraph(getGraphSnapshot());
+    const dup = duplicateLinked(nodesRef.current, edgesRef.current, ids, {
+      x: 32,
+      y: 32,
+    });
+    const parentEdges = carriedParentEdges(
+      edgesRef.current,
+      dup.idMap,
+      (orig) =>
+        nodesRef.current.find((n) => n.id === orig)?.data.defType === LAYER_TYPE
+    );
+    setNodes((prev) => [
+      ...stampLinks(prev, dup.originalLinks).map((n) =>
+        n.selected ? { ...n, selected: false } : n
+      ),
+      ...dup.clones,
+    ]);
+    setEdges((prev) => [...prev, ...dup.cloneEdges, ...parentEdges]);
+    if (dup.unlinkable > 0) {
+      flashToast(
+        dup.linked > 0
+          ? `Linked ${dup.linked}; ${dup.unlinkable} can't be linked and were copied`
+          : "Groups, layers, zones and Paint can't be linked — duplicated as copies"
+      );
+    }
+  }, [pushGraph, getGraphSnapshot, setNodes, setEdges, flashToast]);
+
+  // Make unique: this instance leaves its link (the last one left leaves
+  // too). Undoable; params stay as they are.
+  const handleMakeUnique = useCallback(
+    (nodeId: string) => {
+      const next = makeUnique(nodesRef.current, nodeId);
+      if (next === nodesRef.current) return;
+      pushGraph(getGraphSnapshot());
+      setNodes(next);
+    },
+    [pushGraph, getGraphSnapshot, setNodes]
+  );
+
+  // Select every instance of a node's link that sits in the graph being
+  // viewed; the toast counts the ones in other graphs.
+  const handleSelectLinkInstances = useCallback(
+    (nodeId: string) => {
+      const src = nodesRef.current.find((n) => n.id === nodeId);
+      const linkId = src && linkIdOf(src);
+      if (!linkId) return;
+      // Same visibility rule as scopedNodes: the viewed scope (comp-filtered
+      // at root), plus members of a visible zone shell.
+      const byId = new Map(nodesRef.current.map((n) => [n.id, n]));
+      const scope = currentGroupIdRef.current;
+      const comp = activeCompositionIdRef.current;
+      const direct = (n: Node<NodeDataPayload>) =>
+        n.data.parentId === scope && belongsToComposition(n, comp);
+      const visible = (n: Node<NodeDataPayload>) => {
+        if (direct(n)) return true;
+        const p = n.data.parentId ? byId.get(n.data.parentId) : undefined;
+        return !!p && isZoneShell(p.data.defType) && direct(p);
+      };
+      const here = new Set(
+        nodesRef.current
+          .filter((n) => linkIdOf(n) === linkId && visible(n))
+          .map((n) => n.id)
+      );
+      const total = nodesRef.current.filter(
+        (n) => linkIdOf(n) === linkId
+      ).length;
+      setNodes((prev) =>
+        prev.map((n) =>
+          here.has(n.id) !== !!n.selected ? { ...n, selected: here.has(n.id) } : n
+        )
+      );
+      const elsewhere = total - here.size;
+      if (elsewhere > 0) {
+        flashToast(
+          `${elsewhere} more instance${elsewhere === 1 ? "" : "s"} in other graphs`
+        );
+      }
+    },
+    [setNodes, flashToast]
+  );
 
   // Shift+M: wrap the selected nodes' image/mask outputs in a new Merge
   // node. Every image/mask output counts — a node's primary output and
@@ -6836,11 +6982,12 @@ function EffectsShell({
       if (!src) return;
       pushGraph(getGraphSnapshot());
       const ids = expandWithDescendants(nodesRef.current, [nodeId]);
-      const { nodes: newNodes, edges: newEdges } = cloneSubgraph(
+      const { nodes: cloned, edges: newEdges } = cloneSubgraph(
         nodesRef.current.filter((n) => ids.has(n.id)),
         edgesRef.current,
         { x: 32, y: 32 }
       );
+      const newNodes = remintLinks(cloned);
       setNodes((prev) => [
         ...prev.map((n) => ({ ...n, selected: false })),
         ...newNodes,
@@ -6957,7 +7104,10 @@ function EffectsShell({
       // The user keeps dragging the original — the clone must not steal
       // selection.
       for (const n of newNodes) n.selected = false;
-      setNodes((prev) => [...prev, ...newNodes]);
+      // The clone stands in for the original (its spot, its wires), so it
+      // keeps the original's links too; the dragged node is the plain copy
+      // and gets fresh ones (linked-instances remintLinks).
+      setNodes((prev) => remintLinks([...prev, ...newNodes], ids));
       setEdges((prev) => [
         ...prev.map((e) => ({
           ...e,
@@ -8450,6 +8600,22 @@ function EffectsShell({
     return () => window.removeEventListener("effect-node-param", handler);
   }, [onParamChange]);
 
+  // Linked-instance chip menu (EffectNode header) and the param panel's
+  // linked line dispatch this (specdocs/111526_linked-instances.md §4).
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        id: string;
+        action: "make-unique" | "select-all";
+      }>).detail;
+      if (!detail) return;
+      if (detail.action === "make-unique") handleMakeUnique(detail.id);
+      else if (detail.action === "select-all") handleSelectLinkInstances(detail.id);
+    };
+    window.addEventListener("effect-node-link", handler);
+    return () => window.removeEventListener("effect-node-link", handler);
+  }, [handleMakeUnique, handleSelectLinkInstances]);
+
   // Node resize grip (bottom-right corner on every node). Fires once per drag,
   // on pointer-up, with the final flow-space size; the top-left corner is the
   // drag anchor, so position never changes. One pushGraph + one setNodes =
@@ -9061,7 +9227,9 @@ function EffectsShell({
       const idx = compositionsRef.current.findIndex((c) => c.id === compId);
       const nextComps = [...compositionsRef.current];
       nextComps.splice(idx + 1, 0, newComp);
-      setNodes([...swept, ...clones]);
+      // A duplicated composition is independent of its source: links inside
+      // it carry over to the copy under fresh ids.
+      setNodes([...swept, ...remintLinks(clones)]);
       setEdges([...edgesRef.current, ...clonedEdges]);
       setCompositions(nextComps);
       setOpenCompositionIds((prev) =>
@@ -9375,13 +9543,33 @@ function EffectsShell({
       visibleCache.set(n.id, v);
       return v;
     };
+    // Linked-instance chip counts (111526): members across the whole project,
+    // and how many of them are in the graph being viewed. Only links with
+    // ≥ 2 members show a chip.
+    const linkTotals = linkCounts(nodes);
+    const linkHereCounts = new Map<string, number>();
+    if (linkTotals.size > 0) {
+      for (const n of nodes) {
+        const id = linkIdOf(n);
+        if (id && isVisible(n)) {
+          linkHereCounts.set(id, (linkHereCounts.get(id) ?? 0) + 1);
+        }
+      }
+    }
     return nodes.map((n) => {
       const hidden = !isVisible(n);
       const disp = layerDisplayFor(n, typeById);
+      const linkId = linkIdOf(n);
+      const total = linkId ? linkTotals.get(linkId) ?? 0 : 0;
+      const linkCount = total >= 2 ? total : undefined;
+      const linkHere =
+        linkCount && linkId ? linkHereCounts.get(linkId) ?? 0 : undefined;
       const sameHidden = !!n.hidden === hidden;
       const sameName = n.data.displayName === disp.displayName;
       const sameAccent = !!n.data.layerAccent === !!disp.layerAccent;
-      if (sameHidden && sameName && sameAccent) return n;
+      const sameLink =
+        n.data.linkCount === linkCount && n.data.linkHere === linkHere;
+      if (sameHidden && sameName && sameAccent && sameLink) return n;
       return {
         ...n,
         hidden,
@@ -9389,6 +9577,8 @@ function EffectsShell({
           ...n.data,
           displayName: disp.displayName,
           layerAccent: disp.layerAccent,
+          linkCount,
+          linkHere,
         },
       };
     });
@@ -14833,6 +15023,8 @@ function EffectsShell({
       addToAssetsDisabledReason={addToAssetsDisabledReason}
       onMakeEditableNode={handleMakeEditableNode}
       onDuplicateSelection={handleDuplicateSelection}
+      onDuplicateLinkedSelection={handleDuplicateLinkedSelection}
+      onMakeUnique={handleMakeUnique}
       onMergeSelection={handleMergeSelection}
       onCombineSelection={handleCombineSelection}
       onCopyNodes={handleCopyNodes}

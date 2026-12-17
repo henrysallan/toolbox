@@ -462,7 +462,9 @@ export default function LiveViewer({
     []
   );
 
-  const onParamChange = useCallback(
+  // One node's write: the runtime param, the session value, the history
+  // record. onParamChange below fans it out across linked instances.
+  const applyParamWrite = useCallback(
     (
       ref: { nodeId: string; paramName: string },
       value: unknown,
@@ -568,6 +570,32 @@ export default function LiveViewer({
       );
     },
     [runtimeGraph, writeSessionValue]
+  );
+
+  // Linked instances (specdocs/111526_linked-instances.md §5): the manifest
+  // lists each link's controls once and names its reachable members; a
+  // write to one member lands on all of them, under ONE coalesce key so a
+  // single undo step reverts every instance (history keys writes per node).
+  const linkSiblings = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const group of manifest.linkGroups ?? []) {
+      for (const id of group) m.set(id, group);
+    }
+    return m;
+  }, [manifest.linkGroups]);
+  const onParamChange = useCallback(
+    (
+      ref: { nodeId: string; paramName: string },
+      value: unknown,
+      coalesceKey?: string
+    ) => {
+      const key = coalesceKey ?? `param:${ref.nodeId}:${ref.paramName}`;
+      const targets = linkSiblings.get(ref.nodeId) ?? [ref.nodeId];
+      for (const nodeId of targets) {
+        applyParamWrite({ nodeId, paramName: ref.paramName }, value, key);
+      }
+    },
+    [linkSiblings, applyParamWrite]
   );
 
   // Apply one history entry in either direction: the stored params go

@@ -64,6 +64,7 @@ import {
   type BuildIssue,
 } from "@/state/recipe-builder";
 import type { MergeLayer } from "@/nodes/effect/merge";
+import { remintLinks } from "@/state/linked-instances";
 
 // Group Input / Group Output are boundary plumbing — ops may wire to them
 // but may not retune or delete them. The node-group SHELL is a real node:
@@ -1311,11 +1312,14 @@ export function applyRecipeEdit(
         const selIds = expandWithDescendants(nodes, [srcId]);
         const selection = nodes.filter((n) => selIds.has(n.id));
         const dupIndex = echoes.filter((e) => e.op === "duplicate_node" && e.ok).length;
-        const { nodes: clones, edges: clonedEdges, idMap } = cloneSubgraph(
+        const { nodes: cloned, edges: clonedEdges, idMap } = cloneSubgraph(
           selection,
           edges,
           { x: 80 * (dupIndex + 1), y: 40 * (dupIndex + 1) }
         );
+        // A plain copy, like Shift+D: never joins the source's links
+        // (specdocs/111526_linked-instances.md).
+        const clones = remintLinks(cloned);
         const cloneRoot = clones.find((n) => n.id === idMap.get(srcId));
         if (!cloneRoot) {
           err("UNKNOWN_NODE", `duplicate_node: clone of "${op.node}" failed.`);

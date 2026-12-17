@@ -796,5 +796,54 @@ const want = [`${constant.id}::value`, `${transform.id}::rotate`].sort();
   );
 }
 
+// Linked instances (specdocs/111526_linked-instances.md §5): two linked
+// Blurs feeding a Merge share their params and control toggles, so the
+// panel lists the link's control ONCE and `linkGroups` names both members
+// for the viewer's write fan-out; an unlinked third Blur keeps its own row.
+{
+  const out = makeInstanceNode("output", { x: 0, y: 0 });
+  const merge = makeInstanceNode("merge", { x: 0, y: 0 });
+  const mk = (linkId?: string) => {
+    const b = makeInstanceNode("blur", { x: 0, y: 0 });
+    b.data.controlParams = ["radius"];
+    if (linkId) b.data.linkId = linkId;
+    return b;
+  };
+  const a = mk("L1");
+  const b = mk("L1");
+  const c = mk();
+  merge.data.params = {
+    ...merge.data.params,
+    layers: [
+      { id: "m1", mode: "normal", opacity: 1 },
+      { id: "m2", mode: "normal", opacity: 1 },
+    ],
+  };
+  const ns: any[] = [out, merge, a, b, c];
+  const es: any[] = [
+    edge("e-m-o", merge.id, out.id, "in:image"),
+    edge("e-a-m", a.id, merge.id, "in:base"),
+    edge("e-b-m", b.id, merge.id, "in:layer:m1"),
+    edge("e-c-m", c.id, merge.id, "in:layer:m2"),
+  ];
+  const { manifest } = buildExportManifest({ nodes: ns, edges: es, appName: "t", outputNodeId: out.id, canvasRes: [64, 64] });
+  const radius = manifest.controls.filter((ctl) => ctl.paramName === "radius");
+  check(
+    "linked instances list their control once (+ the unlinked one)",
+    radius.length === 2 && radius.some((r) => r.nodeId === a.id) && radius.some((r) => r.nodeId === c.id),
+    radius.map((r) => `${r.nodeId}:${r.nodeName}`).join(", ")
+  );
+  check(
+    "the unlinked instance keeps the next name ordinal",
+    radius.find((r) => r.nodeId === c.id)?.nodeName === "Blur (2)",
+    radius.map((r) => r.nodeName).join(", ")
+  );
+  check(
+    "linkGroups names both reachable members",
+    JSON.stringify(manifest.linkGroups) === JSON.stringify([[a.id, b.id]]),
+    JSON.stringify(manifest.linkGroups)
+  );
+}
+
 console.log(failures === 0 ? "\ncheck-export-manifest: all passed" : `\ncheck-export-manifest: ${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

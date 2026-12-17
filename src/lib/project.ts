@@ -225,6 +225,11 @@ export interface SavedNode {
   tint?: string;
   bold?: boolean;
   frameId?: string;
+  // Linked instances (⌥D — specdocs/111526_linked-instances.md): nodes
+  // sharing a linkId edit together. Additive/optional like tint; each
+  // member saves its own full params, so an older build just loads
+  // independent nodes.
+  linkId?: string;
 }
 
 export interface SavedEdge {
@@ -1041,6 +1046,7 @@ export async function serializeGraph(
       tint: n.data.tint,
       bold: n.data.bold,
       frameId: n.data.frameId,
+      linkId: n.data.linkId,
     });
     const bucket = Math.floor(((i + 1) / total) * 20);
     if (bucket !== lastBucket) {
@@ -1502,6 +1508,7 @@ export async function deserializeGraph(
         tint: sn.tint,
         bold: sn.bold,
         frameId: sn.frameId,
+        linkId: sn.linkId,
       },
     } satisfies Node<NodeDataPayload>);
     // Throttle to ~5% buckets — same React update-depth guard as serialize.

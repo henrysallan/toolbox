@@ -95,6 +95,9 @@ export default function LiveClient({ slug, name, authorName, graph }: Props) {
         // live panel's sliders span the same min / max / soft max as the
         // editor's. Dropping them here is what made /live ignore them.
         paramOverrides: n.paramOverrides,
+        // Linked instances (111526 §5): the builder lists a link's controls
+        // once and emits `linkGroups` so a knob moves every instance.
+        linkId: n.linkId,
         active: n.active,
         bypassed: n.bypassed,
         // The manifest builder doesn't inspect these; keep the type

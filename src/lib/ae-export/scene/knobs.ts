@@ -222,6 +222,13 @@ export class KnobRegistry {
         });
         if (!knob.control) knob.declined.push(/^(ramp_|gpoint_)/.test(c.paramName) ? "a gradient stop: stop colors and offsets are not scriptable in After Effects" : /^mlayer/.test(c.paramName) ? "a Merge layer's blend / opacity: not mapped to a control yet" : `a ${c.paramType} param has no After Effects Expression Control`);
         this.at.set(key, knob);
+        // Linked instances (specdocs/111526_linked-instances.md §5): the
+        // manifest lists a link's control once, on its first member; every
+        // other member reads the same knob, like a promoted input's consumers.
+        for (const sib of manifest.linkGroups?.find((g) => g.includes(c.nodeId)) ?? []) {
+          const sibKey = `${sib}\n${c.paramName}`;
+          if (sib !== c.nodeId && graph.node(sib) && !this.at.has(sibKey)) this.at.set(sibKey, knob);
+        }
       }
     }
 

@@ -180,6 +180,12 @@ interface Props {
     target: "project" | "server"
   ) => string | undefined;
   onDuplicateSelection?: () => void;
+  // ⌥D = duplicate as linked instances (specdocs/111526_linked-instances.md);
+  // no ids = the current selection (the key starts a G-move like Shift+D),
+  // ids = the context menu's target. Make Unique drops one instance out of
+  // its link.
+  onDuplicateLinkedSelection?: (nodeIds?: string[]) => void;
+  onMakeUnique?: (nodeId: string) => void;
   // Shift+M: wrap the currently selected image/mask-output nodes in a
   // new Merge node, wiring them in as base + layers. Parent owns the
   // eligibility filter and edge surgery; NodeEditor just owns the key.
@@ -348,6 +354,8 @@ function NodeEditor({
   onAddNodeToAssets,
   addToAssetsDisabledReason,
   onDuplicateSelection,
+  onDuplicateLinkedSelection,
+  onMakeUnique,
   onMergeSelection,
   onCombineSelection,
   onCopyNodes,
@@ -818,6 +826,24 @@ function NodeEditor({
         return;
       }
 
+      // ⌥D = duplicate as linked instances, same G-move follow-up. Matched
+      // on `code`: macOS turns ⌥D into "∂" in `key`.
+      if (
+        e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        e.code === "KeyD"
+      ) {
+        if (!onDuplicateLinkedSelection) return;
+        const selectedNodes = rfGetNodes().filter((n) => n.selected);
+        if (selectedNodes.length === 0) return;
+        e.preventDefault();
+        pendingGAfterDupRef.current = true;
+        onDuplicateLinkedSelection();
+        return;
+      }
+
       // Shift+F = frame the selection (073026_node-cosmetics-and-frames.md).
       // No selection gate — the parent spawns an empty frame at the cursor
       // when nothing is selected. (EffectsApp's full-canvas F handler bails
@@ -984,6 +1010,7 @@ function NodeEditor({
     rfGetEdges,
     deleteElements,
     onDuplicateSelection,
+    onDuplicateLinkedSelection,
     onMergeSelection,
     onGroupSelection,
     onUngroupSelection,
@@ -3503,6 +3530,23 @@ function NodeEditor({
                 }
               : undefined
           }
+          onDuplicateLinked={(() => {
+            if (!onDuplicateLinkedSelection) return undefined;
+            const clicked = nodes.find((n) => n.id === contextMenu.nodeId);
+            // Blender's rule (as Combine): the selection when the clicked
+            // node is in it, else just the clicked node.
+            const ids = clicked?.selected
+              ? nodes.filter((n) => n.selected && !n.hidden).map((n) => n.id)
+              : [contextMenu.nodeId];
+            return () => onDuplicateLinkedSelection(ids);
+          })()}
+          onMakeUnique={(() => {
+            if (!onMakeUnique) return undefined;
+            const d = nodes.find((n) => n.id === contextMenu.nodeId)?.data;
+            if (!d?.linkCount) return undefined;
+            const id = contextMenu.nodeId;
+            return () => onMakeUnique(id);
+          })()}
           onCombine={(() => {
             if (!onCombineSelection) return undefined;
             const clicked = nodes.find((n) => n.id === contextMenu.nodeId);
@@ -3624,6 +3668,8 @@ function NodeContextMenu({
   onCopy,
   onPaste,
   onDuplicate,
+  onDuplicateLinked,
+  onMakeUnique,
   onCombine,
   onSaveAsPreset,
   addToAssets,
@@ -3669,6 +3715,10 @@ function NodeContextMenu({
   onCopy?: () => void;
   onPaste?: () => void;
   onDuplicate?: () => void;
+  // Linked instances (111526): duplicate linked; Make Unique only when the
+  // clicked node is linked (gating at the call site).
+  onDuplicateLinked?: () => void;
+  onMakeUnique?: () => void;
   onCombine?: () => void;
   onSaveAsPreset?: () => void;
   // Media source nodes only (gating at the call site). Either the handler
@@ -3754,7 +3804,11 @@ function NodeContextMenu({
       : [
           { label: "Copy", shortcut: "⌘C", onClick: onCopy },
           { label: "Paste", shortcut: "⌘V", onClick: onPaste },
-          { label: "Duplicate", onClick: onDuplicate },
+          { label: "Duplicate", shortcut: "⇧D", onClick: onDuplicate },
+          ...(onDuplicateLinked
+            ? [{ label: "Duplicate Linked", shortcut: "⌥D", onClick: onDuplicateLinked }]
+            : []),
+          ...(onMakeUnique ? [{ label: "Make Unique", onClick: onMakeUnique }] : []),
           // Wire-aware layout of the selection / connected nodes.
           ...(onTidy
             ? [{ label: tidyLabel ?? "Tidy", shortcut: "L", onClick: onTidy }]

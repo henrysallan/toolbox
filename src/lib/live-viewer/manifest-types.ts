@@ -71,6 +71,11 @@ export interface ExportManifest {
   // the terminal's spline tap, so no SVG button whatever design.export.svg
   // says.
   svgExport?: ExportManifestSvgExport;
+  // Linked instances (specdocs/111526_linked-instances.md §5): reachable
+  // node ids that share their params. A viewer write to one lands on every
+  // id in its group; the controls list each link once. Additive — absent
+  // means no links (and an older viewer just moves one instance).
+  linkGroups?: string[][];
   generatedAt: string;
   schemaVersion: 1;
   // Look-and-feel block (081426_live-link-designer.md), attached by the

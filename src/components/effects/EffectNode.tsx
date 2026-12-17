@@ -55,6 +55,7 @@ import { useAudioAudible } from "@/state/audio-audibility";
 import { LAYER_TYPE, VIRTUAL_SOCKET } from "@/engine/groups";
 import { readLayerTarget } from "@/engine/skia/layer-target";
 import SkiaLayerBadge from "./SkiaLayerBadge";
+import LinkChip from "./LinkChip";
 import LayerBlendSelect from "./LayerBlendSelect";
 import { mergeLayersParam, type MergeLayer } from "@/nodes/effect/merge";
 
@@ -1029,6 +1030,9 @@ function EffectNode({ id, data, selected }: NodeProps<EffectNodeType>) {
             </span>
           )}
           {data.displayName ?? data.name}
+          {!!data.linkCount && (
+            <LinkChip id={id} count={data.linkCount} here={data.linkHere} />
+          )}
           {data.defType === LAYER_TYPE &&
             readLayerTarget(data.params) === "skia" && <SkiaLayerBadge />}
           {showNotAudible && (

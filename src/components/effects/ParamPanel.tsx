@@ -41,6 +41,8 @@ import {
   type GroupSocketSpec,
 } from "@/engine/groups";
 import { listGroupShellControls } from "@/state/graph-ops";
+import { linkIdOf } from "@/state/linked-instances";
+import { LinkGlyph, dispatchLinkAction, linkTooltip } from "./LinkChip";
 import {
   isSkiaExportTarget,
   nonSkiaLayerMembers,
@@ -1618,6 +1620,60 @@ const NodeParamsBlock = memo(function NodeParamsBlock({
               </div>
             }
           >
+          {/* Linked instances (111526 §4): say up front that an edit here
+              spreads, with the way out. */}
+          {(() => {
+            const linkId = linkIdOf(selected);
+            if (!linkId) return null;
+            const total = nodes.filter((n) => linkIdOf(n) === linkId).length;
+            if (total < 2) return null;
+            return (
+              <div
+                title={linkTooltip(total, selected.data.linkHere)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "4px 4px 4px 8px",
+                  marginBottom: 8,
+                  borderRadius: 6,
+                  border: "1px solid var(--tb-n-7)",
+                  background: "var(--tb-n-2)",
+                  color: "var(--tb-n-13)",
+                  fontSize: 11,
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-flex",
+                    color: "var(--tb-a-blue-300)",
+                  }}
+                >
+                  <LinkGlyph size={11} />
+                </span>
+                <span style={{ flex: "1 1 auto", minWidth: 0 }}>
+                  Linked · {total} instances
+                </span>
+                <button
+                  type="button"
+                  onClick={() => dispatchLinkAction(selected.id, "make-unique")}
+                  title="Unlink this instance — its params stay, later edits stop spreading"
+                  style={{
+                    background: "transparent",
+                    border: "1px solid var(--tb-n-8)",
+                    borderRadius: 4,
+                    color: "var(--tb-n-15)",
+                    fontFamily: "inherit",
+                    fontSize: 10,
+                    padding: "2px 7px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Make unique
+                </button>
+              </div>
+            );
+          })()}
           {(() => {
             const visible = matchedParams;
             if (visible.length === 0) {

@@ -183,6 +183,8 @@ export function buildExportManifest(
   const controlNodeNameCounts = new Map<string, number>();
   const fileNodeNameCounts = new Map<string, number>();
   const seenControlKeys = new Set<string>();
+  // Reachable members per link id, in graph order.
+  const linkMembers = new Map<string, string[]>();
 
   for (const node of nodes) {
     if (!needed.has(node.id)) continue;
@@ -199,6 +201,21 @@ export function buildExportManifest(
     );
     const controlSet = new Set(controlParams);
 
+    // Linked instances (specdocs/111526_linked-instances.md §5) share their
+    // params and control toggles, so only the FIRST reachable member of a
+    // link lists them; the viewer fans each write out to every member
+    // (`linkGroups`). Gizmos stay per instance — each has its own handles.
+    const linkId =
+      typeof node.data.linkId === "string" && node.data.linkId
+        ? node.data.linkId
+        : undefined;
+    const linkedDup = !!linkId && linkMembers.has(linkId);
+    if (linkId) {
+      const members = linkMembers.get(linkId);
+      if (members) members.push(node.id);
+      else linkMembers.set(linkId, [node.id]);
+    }
+
     // File params (image / video / audio / SVG / font / model) ship as
     // File Inputs — a picker the visitor loads their own asset into — ONLY
     // when the author marks them with the same per-param Control toggle
@@ -208,6 +225,7 @@ export function buildExportManifest(
     // unconditionally, so an image source meant as a fixed part of the
     // effect surfaced as a "replace this image" input on every live link.
     for (const param of def.params) {
+      if (linkedDup) break;
       if (!FILE_PARAM_TYPES.has(param.type)) continue;
       if (!controlSet.has(param.name)) continue;
       const baseName = def.name;
@@ -265,7 +283,7 @@ export function buildExportManifest(
       }
     }
 
-    if (controlParams.length === 0) continue;
+    if (controlParams.length === 0 || linkedDup) continue;
 
     for (const paramName of controlParams) {
       // Per-stop ramp controls (`ramp_c/a/p:<param>:<stopId>` — see
@@ -547,6 +565,8 @@ export function buildExportManifest(
   };
   const svgExport = resolveSvgExport(graphNodes, graphEdges, outputNodeId);
   if (svgExport) manifest.svgExport = svgExport;
+  const linkGroups = [...linkMembers.values()].filter((g) => g.length >= 2);
+  if (linkGroups.length > 0) manifest.linkGroups = linkGroups;
 
   return { manifest, warnings };
 }
